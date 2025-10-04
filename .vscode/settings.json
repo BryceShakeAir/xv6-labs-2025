@@ -1,0 +1,12 @@
+{
+    "files.associations": {
+        "user.h": "c",
+        "types.h": "c",
+        "stat.h": "c",
+        "atomic": "c",
+        "riscv.h": "c",
+        "__config": "c",
+        "istream": "c",
+        "locale": "c"
+    }
+}
