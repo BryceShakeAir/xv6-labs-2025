@@ -55,6 +55,10 @@ procinit(void)
       initlock(&p->lock, "proc");
       p->state = UNUSED;
       p->kstack = KSTACK((int) (p - proc));
+      p->siglock = 0;
+      p->sigcount = -1;
+      p->sigtime = 0;
+      p->sigfunc = 0;
   }
 }
 

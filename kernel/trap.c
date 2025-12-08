@@ -5,6 +5,9 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "defs.h"
+#include "syscall.h"
+
+void peek1();
 
 struct spinlock tickslock;
 uint ticks;
@@ -28,6 +31,8 @@ trapinithart(void)
 {
   w_stvec((uint64)kernelvec);
 }
+
+void save_reg(struct proc *p);
 
 //
 // handle an interrupt, exception, or system call from user space.
@@ -60,13 +65,45 @@ usertrap(void)
     // sepc points to the ecall instruction,
     // but we want to return to the next instruction.
     p->trapframe->epc += 4;
+    uint64 a7 = p->trapframe->a7;
+
 
     // an interrupt will change sepc, scause, and sstatus,
     // so enable only now that we're done with those registers.
     intr_on();
 
     syscall();
+
+    if (a7 == SYS_sigreturn) {
+      p->trapframe->a0 = p->trapframe->sig_a0;
+    }
+
   } else if((which_dev = devintr()) != 0){
+    // if timer interrrupt
+    if (which_dev == 2 && p->sigtime!=0 ) { 
+
+      if (p->siglock == 0 && p->waitsigret == 0) {
+        // Check right way to prevent reentrance
+        p->siglock = 1;
+        if (p->sigcount == 1) {
+
+          save_reg(p);
+
+          // write signal handler address to epc
+          p->trapframe->epc = (uint64)(p->sigfunc);
+
+          p->sigcount = p->sigtime;
+          p->waitsigret = 1;
+
+        } else {
+          p->sigcount--;
+        }
+
+        p->siglock = 0;
+      }
+
+    }
+
     // ok
   } else if((r_scause() == 15 || r_scause() == 13) &&
             vmfault(p->pagetable, r_stval(), (r_scause() == 13)? 1 : 0) != 0) {
@@ -217,3 +254,47 @@ devintr()
   }
 }
 
+void peek1() {
+  return;
+}
+
+void save_reg(struct proc *p)
+{
+ 
+    // save user registers to trapframe's sig_ fields
+    p->trapframe->sig_ra = p->trapframe->ra;
+    p->trapframe->sig_sp = p->trapframe->sp;
+    p->trapframe->sig_gp = p->trapframe->gp;
+    p->trapframe->sig_tp = p->trapframe->tp;
+    p->trapframe->sig_t0 = p->trapframe->t0;
+    p->trapframe->sig_t1 = p->trapframe->t1;
+    p->trapframe->sig_t2 = p->trapframe->t2;
+    p->trapframe->sig_s0 = p->trapframe->s0;
+    p->trapframe->sig_s1 = p->trapframe->s1;
+    p->trapframe->sig_a0 = p->trapframe->a0;
+    p->trapframe->sig_a1 = p->trapframe->a1;
+    p->trapframe->sig_a2 = p->trapframe->a2;
+    p->trapframe->sig_a3 = p->trapframe->a3;
+    p->trapframe->sig_a4 = p->trapframe->a4;
+    p->trapframe->sig_a5 = p->trapframe->a5;
+    p->trapframe->sig_a6 = p->trapframe->a6;
+    p->trapframe->sig_a7 = p->trapframe->a7;
+    p->trapframe->sig_s2 = p->trapframe->s2;
+    p->trapframe->sig_s3 = p->trapframe->s3;
+    p->trapframe->sig_s4 = p->trapframe->s4;
+    p->trapframe->sig_s5 = p->trapframe->s5;
+    p->trapframe->sig_s6 = p->trapframe->s6;
+    p->trapframe->sig_s7 = p->trapframe->s7;
+    p->trapframe->sig_s8 = p->trapframe->s8;
+    p->trapframe->sig_s9 = p->trapframe->s9;
+    p->trapframe->sig_s10 = p->trapframe->s10;
+    p->trapframe->sig_s11 = p->trapframe->s11;
+    p->trapframe->sig_t3 = p->trapframe->t3;
+    p->trapframe->sig_t4 = p->trapframe->t4;
+    p->trapframe->sig_t5 = p->trapframe->t5;
+    p->trapframe->sig_t6 = p->trapframe->t6;
+    p->trapframe->sig_epc = p->trapframe->epc;
+
+    return;
+
+}

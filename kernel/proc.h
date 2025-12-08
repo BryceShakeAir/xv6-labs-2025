@@ -77,6 +77,41 @@ struct trapframe {
   /* 264 */ uint64 t4;
   /* 272 */ uint64 t5;
   /* 280 */ uint64 t6;
+  
+  // saved registers for sigalarm handling (prefixed with sig_)
+  /* 288 */ uint64 sig_ra;
+  /* 296 */ uint64 sig_sp;
+  /* 304 */ uint64 sig_gp;
+  /* 312 */ uint64 sig_tp;
+  /* 320 */ uint64 sig_t0;
+  /* 328 */ uint64 sig_t1;
+  /* 336 */ uint64 sig_t2;
+  /* 344 */ uint64 sig_s0;
+  /* 352 */ uint64 sig_s1;
+  /* 360 */ uint64 sig_a0;
+  /* 368 */ uint64 sig_a1;
+  /* 376 */ uint64 sig_a2;
+  /* 384 */ uint64 sig_a3;
+  /* 392 */ uint64 sig_a4;
+  /* 400 */ uint64 sig_a5;
+  /* 408 */ uint64 sig_a6;
+  /* 416 */ uint64 sig_a7;
+  /* 424 */ uint64 sig_s2;
+  /* 432 */ uint64 sig_s3;
+  /* 440 */ uint64 sig_s4;
+  /* 448 */ uint64 sig_s5;
+  /* 456 */ uint64 sig_s6;
+  /* 464 */ uint64 sig_s7;
+  /* 472 */ uint64 sig_s8;
+  /* 480 */ uint64 sig_s9;
+  /* 488 */ uint64 sig_s10;
+  /* 496 */ uint64 sig_s11;
+  /* 504 */ uint64 sig_t3;
+  /* 512 */ uint64 sig_t4;
+  /* 520 */ uint64 sig_t5;
+  /* 528 */ uint64 sig_t6;
+  /* 536 */ uint64 sig_epc;
+
 };
 
 enum procstate { UNUSED, USED, SLEEPING, RUNNABLE, RUNNING, ZOMBIE };
@@ -104,4 +139,9 @@ struct proc {
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
   char name[16];               // Process name (debugging)
+  void (*sigfunc)(void);            // Function to call when sigalarm is triggered
+  int sigcount;                   // Number of times sigalarm has been called
+  int siglock;
+  int sigtime;                   // Time interval for sigalarm
+  int waitsigret;               // Flag to indicate waiting for sigreturn
 };
