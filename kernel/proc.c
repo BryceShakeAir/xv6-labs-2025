@@ -18,6 +18,8 @@ struct spinlock pid_lock;
 extern void forkret(void);
 static void freeproc(struct proc *p);
 
+int cowcopy(pagetable_t old, pagetable_t newpt, uint64 sz);
+
 extern char trampoline[]; // trampoline.S
 
 // helps ensure that wakeups of wait()ing
@@ -259,14 +261,14 @@ kfork(void)
   int i, pid;
   struct proc *np;
   struct proc *p = myproc();
-
+  
   // Allocate process.
   if((np = allocproc()) == 0){
     return -1;
   }
-
+  // printf("kfork: allocated process %d\n", np->pid);
   // Copy user memory from parent to child.
-  if(uvmcopy(p->pagetable, np->pagetable, p->sz) < 0){
+  if(cowcopy(p->pagetable, np->pagetable, p->sz) < 0){
     freeproc(np);
     release(&np->lock);
     return -1;
@@ -299,6 +301,8 @@ kfork(void)
   np->state = RUNNABLE;
   release(&np->lock);
 
+  // printf("kfork: created process %s with parent : %s\n ", np->name, np->parent->name);
+
   return pid;
 }
 
@@ -325,6 +329,7 @@ kexit(int status)
 {
   struct proc *p = myproc();
 
+  // printf("kexit: process %s exiting with status %d\n", p->name, status);
   if(p == initproc)
     panic("init exiting");
 
@@ -684,4 +689,104 @@ procdump(void)
     printf("%d %s %s", p->pid, state, p->name);
     printf("\n");
   }
+}
+
+// pte_t* cow(pte_t *pte,struct proc *p) {
+
+//   printf("COW: handling copy-on-write page fault for process %s\n", p->name);
+
+//   uint64 pa = PTE2PA(*pte);
+//   if (memCnt[pa/PGSIZE] > 1) {
+//     // copy-on-write page fault with multiple references
+
+//     // allocate new physical page
+//     uint64 mem = (uint64) kalloc();
+//     if(mem == 0) {
+
+//       printf("COW: kalloc failed\n");
+//       setkilled(p);
+//     } else {
+//       memmove((void *)mem, (void *)pa, PGSIZE);
+
+//       // update pte to point to new page
+//       uint flags = PTE_FLAGS(*pte);
+//       // remove PTE_EXW flag
+//       flags = flags & (~PTE_EXW);
+
+//       *pte = PA2PTE(mem) | flags | PTE_W;
+
+//       // decrement reference count on old page
+//       memCnt[pa/PGSIZE]--;
+//     }
+
+//   } else {
+//     // single reference, just make it writable
+//     *pte = *pte | PTE_W;
+//     *pte = *pte & (~PTE_EXW);
+
+//     // memCnt[pa/PGSIZE]--;
+//   }
+
+//   return pte;
+// }
+
+pte_t*
+cow(pte_t *pte, struct proc *p)
+{
+  uint64 pa = PTE2PA(*pte);
+
+  // Multiple references: allocate a private copy.
+  if(kref_get(pa) > 1){
+    uint64 mem = (uint64)kalloc();
+    if(mem == 0){
+      setkilled(p);
+      return pte;
+    }
+
+    memmove((void *)mem, (void *)pa, PGSIZE);
+
+    uint flags = PTE_FLAGS(*pte);
+    flags &= ~PTE_EXW;
+    *pte = PA2PTE(mem) | flags | PTE_W;
+
+    // Drop our reference to the old page.
+    kfree((void *)pa);
+  } else {
+    // Single reference: just make it writable.
+    *pte |= PTE_W;
+    *pte &= ~PTE_EXW;
+  }
+
+  return pte;
+}
+
+
+int
+cowcopy(pagetable_t old, pagetable_t newpt, uint64 sz)
+{
+  for(uint64 i = 0; i < sz; i += PGSIZE){
+    pte_t *pte = walk(old, i, 0);
+    if(pte == 0)
+      continue;
+
+    uint flags = PTE_FLAGS(*pte);
+    if((flags & PTE_V) == 0)
+      continue;
+
+    uint64 pa = PTE2PA(*pte);
+
+    // If the parent page is writable, mark it COW and read-only.
+    if(flags & PTE_W){
+      flags = (flags & ~PTE_W) | PTE_EXW;
+      *pte = PA2PTE(pa) | flags;
+    }
+
+    if(mappages(newpt, i, PGSIZE, pa, flags) != 0)
+      return -1;
+
+    // Child now has an additional reference to pa.
+    kref_inc(pa);
+  }
+
+  return 0;
 }

@@ -68,9 +68,42 @@ usertrap(void)
     syscall();
   } else if((which_dev = devintr()) != 0){
     // ok
-  } else if((r_scause() == 15 || r_scause() == 13) &&
-            vmfault(p->pagetable, r_stval(), (r_scause() == 13)? 1 : 0) != 0) {
-    // page fault on lazily-allocated page
+  } else if(r_scause() == 15 || r_scause() == 13){
+    // page fault from user space.
+    uint64 stval = r_stval();
+    uint64 va = PGROUNDDOWN(stval);
+
+    // Lazy allocation: only try vmfault if the page isn't mapped.
+    if(!ismapped(p->pagetable, va)){
+      if(vmfault(p->pagetable, stval, (r_scause() == 13) ? 1 : 0) == 0){
+        printf("usertrap(): vmfault failed pid=%d and name=%s\n", p->pid, p->name);
+        printf("            sepc=0x%lx stval=0x%lx\n", r_sepc(), stval);
+        setkilled(p);
+      }
+    } else {
+      // Mapped page: could be a copy-on-write fault.
+      pte_t *pte = walk(p->pagetable, va, 0);
+      if(pte && (*pte & PTE_V) && (*pte & PTE_U) && (r_scause() == 15) && ((*pte & PTE_EXW) != 0)){
+        cow(pte, p);
+      } else {
+        printf("PTE flags: 0x%lx (V=%d R=%d W=%d X=%d U=%d G=%d A=%d D=%d EXW=%d)\n",
+               pte ? PTE_FLAGS(*pte) : 0,
+               pte && ((*pte & PTE_V) != 0),
+               pte && ((*pte & PTE_R) != 0),
+               pte && ((*pte & PTE_W) != 0),
+               pte && ((*pte & PTE_X) != 0),
+               pte && ((*pte & PTE_U) != 0),
+               pte && ((*pte & PTE_G) != 0),
+               pte && ((*pte & PTE_A) != 0),
+               pte && ((*pte & PTE_D) != 0),
+               pte && ((*pte & PTE_EXW) != 0));
+        if(pte)
+          printf("At address va=0x%lx pa=0x%lx \n", va, PTE2PA(*pte));
+        printf("usertrap(): unexpected scause 0x%lx pid=%d and name=%s\n", r_scause(), p->pid, p->name);
+        printf("            sepc=0x%lx stval=0x%lx\n", r_sepc(), stval);
+        setkilled(p);
+      }
+    }
   } else {
     printf("usertrap(): unexpected scause 0x%lx pid=%d\n", r_scause(), p->pid);
     printf("            sepc=0x%lx stval=0x%lx\n", r_sepc(), r_stval());

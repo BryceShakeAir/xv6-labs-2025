@@ -359,9 +359,16 @@ copyout(pagetable_t pagetable, uint64 dstva, char *src, uint64 len)
 
     pte = walk(pagetable, va0, 0);
     // forbid copyout over read-only user text pages.
-    if((*pte & PTE_W) == 0)
-      return -1;
-      
+    if((*pte & PTE_W) == 0) {
+      if((*pte & PTE_EXW) != 0) {
+        pte = cow(pte, myproc());
+        sfence_vma();
+        pa0 = PTE2PA(*pte);
+      } else {
+        return -1;
+      }
+    }
+
     n = PGSIZE - (dstva - va0);
     if(n > len)
       n = len;
@@ -459,13 +466,17 @@ vmfault(pagetable_t pagetable, uint64 va, int read)
     return 0;
   va = PGROUNDDOWN(va);
   if(ismapped(pagetable, va)) {
+    printf("vmfault: va 0x%lx already mapped\n", va);
     return 0;
   }
   mem = (uint64) kalloc();
-  if(mem == 0)
+  if(mem == 0) {
+    printf("vmfault: out of memory\n");
     return 0;
+  }
   memset((void *) mem, 0, PGSIZE);
   if (mappages(p->pagetable, va, PGSIZE, mem, PTE_W|PTE_U|PTE_R) != 0) {
+    printf("vmfault: mappages failed\n");
     kfree((void *)mem);
     return 0;
   }
