@@ -926,14 +926,38 @@ main(int argc, char *argv[])
     int free1 = 0;
     txone();
     pause(2);
+    if ((free1 = countfree()) < free0) {
+      printf("txone free: FAILED -- lost too many free pages %d (out of %d)\n", free1, free0);
+    }
     ping0();
     pause(2);
+
+    if ((free1 = countfree()) < free0) {
+      printf("ping0 free: FAILED -- lost too many free pages %d (out of %d)\n", free1, free0);
+    }
+
     ping1();
     pause(2);
+
+        if ((free1 = countfree()) < free0) {
+          printf("ping1 free: FAILED -- lost too many free pages %d (out of %d)\n", free1, free0);
+        }
+
     ping2();
     pause(2);
+
+    if ((free1 = countfree()) < free0) {
+      printf("ping2 free: FAILED -- lost too many free pages %d (out of %d)\n", free1, free0);
+    }
+
     ping3();
     pause(2);
+
+    if ((free1 = countfree()) + 32 < free0) {
+      printf("ping3 free: FAILED -- lost too many free pages %d (out of %d)\n", free1, free0);
+    }
+
+
     dns();
     pause(2);
     if ((free1 = countfree()) + 32 < free0) {

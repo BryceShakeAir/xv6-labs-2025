@@ -10,6 +10,8 @@
 #include "file.h"
 #include "net.h"
 
+#define MIN(X, Y) (((X) < (Y)) ? (X) : (Y))
+
 // xv6's ethernet and IP addresses
 static uint8 local_mac[ETHADDR_LEN] = { 0x52, 0x54, 0x00, 0x12, 0x34, 0x56 };
 static uint32 local_ip = MAKE_IP_ADDR(10, 0, 2, 15);
@@ -19,10 +21,44 @@ static uint8 host_mac[ETHADDR_LEN] = { 0x52, 0x55, 0x0a, 0x00, 0x02, 0x02 };
 
 static struct spinlock netlock;
 
+#define PKTQUEUE_SIZE 16
+#define MAX_PAYLOAD_SIZE 1500
+struct packet {
+  char payload[MAX_PAYLOAD_SIZE];
+  int len;
+  uint32 src_ip;
+  short src_port;
+};
+
+struct pktqueue {
+  struct packet *pkts[PKTQUEUE_SIZE];
+  int head;
+  int size;
+};
+
+struct port {
+  
+  int pid;
+  // queue of received packets for this port
+  struct pktqueue rq;
+
+  struct spinlock portlock;
+};
+#define NPORT 65536
+static struct port ports[NPORT];
+
+
 void
 netinit(void)
 {
   initlock(&netlock, "netlock");
+  // To do : why do we have to init a lock ?
+  for (int i=0 ;i<NPORT; i++) {
+    ports[i].pid = 0;
+    initlock(&ports[i].portlock, "portlock");
+    ports[i].rq.head = 0;
+    ports[i].rq.size = 0;
+  }
 }
 
 
@@ -38,7 +74,25 @@ sys_bind(void)
   // Your code here.
   //
 
-  return -1;
+  int port;
+  argint(0, &port);
+
+  if (port >= NPORT)
+    return -1;
+
+  acquire(&ports[port].portlock);
+
+  if (ports[port].pid != 0) {
+    // port is already bound
+    release(&ports[port].portlock);
+    return -1;
+  }
+
+  ports[port].pid = (myproc()->pid);
+
+  release(&ports[port].portlock);
+
+  return 0;
 }
 
 //
@@ -52,6 +106,23 @@ sys_unbind(void)
   //
   // Optional: Your code here.
   //
+
+  int port;
+  argint(0, &port);
+
+  if (port >= NPORT)
+    return -1;
+  
+  acquire(&ports[port].portlock);
+
+  if (ports[port].pid != (myproc()->pid)) {
+    // port is not bound by this process
+    release(&ports[port].portlock);
+    return -1;
+  }
+
+  ports[port].pid = 0;
+  release(&ports[port].portlock);
 
   return 0;
 }
@@ -77,7 +148,78 @@ sys_recv(void)
   //
   // Your code here.
   //
-  return -1;
+
+  int dport;
+  uint64 srcaddr;
+  uint64 sportaddr;
+  uint64 bufaddr;
+  int maxlen;
+  argint(0, &dport);
+  argaddr(1, &srcaddr);
+  argaddr(2, &sportaddr);
+  argaddr(3, &bufaddr);
+  argint(4, &maxlen);
+
+
+  if (dport >= NPORT)
+    return -1;
+    
+  acquire(&ports[dport].portlock);
+  printf("Acquired lock for port %d\n", dport);
+
+  while (ports[dport].rq.size == 0) {
+    sleep(&ports[dport], &ports[dport].portlock);
+  }
+
+
+
+  // dequeue a packet
+  int head = ports[dport].rq.head;
+  struct packet *pkt = ports[dport].rq.pkts[head];
+
+  // update queue head and size
+  ports[dport].rq.head = (head + 1) % PKTQUEUE_SIZE;
+  ports[dport].rq.size--;
+  
+
+  printf("Dequeued a packet for port %d, payload length %d\n", dport, pkt->len);
+  // copy packet data to user buffer
+  int pkt_payload_len = MIN(pkt->len, maxlen);
+  if(copyout(myproc()->pagetable, bufaddr, pkt->payload, pkt_payload_len) < 0){ 
+    printf("recv: copyout failed\n");
+    kfree(pkt);  
+    release(&ports[dport].portlock);
+    return -1;
+  }
+
+  // Add src and sport to user buffer
+  uint32 src_ip = pkt->src_ip;
+  uint16 src_port = pkt->src_port;
+  if(copyout(myproc()->pagetable, srcaddr, (char *)&src_ip, sizeof(src_ip)) < 0){
+    printf("recv: copyout src_ip failed\n");
+    kfree(pkt);  
+    release(&ports[dport].portlock);
+    return -1;
+  }
+  
+  if(copyout(myproc()->pagetable, sportaddr, (char *)&src_port, sizeof(src_port)) < 0){
+    printf("recv: copyout src_port failed\n");
+    kfree(pkt);  
+    release(&ports[dport].portlock);
+    return -1;
+  }
+
+
+  printf("recv: copied packet payload to user buffer, src_ip=%x, src_port=%d\n", pkt->src_ip, pkt->src_port);
+  kfree(pkt);  
+  release(&ports[dport].portlock);
+
+  printf("Released lock for port %d\n", dport);
+
+  // number of free pages
+  printf("recv: free pages after processing packet for port %d: %ld\n", dport, countfree());
+
+  return pkt_payload_len;
 }
 
 // This code is lifted from FreeBSD's ping.c, and is copyright by the Regents
@@ -191,7 +333,72 @@ ip_rx(char *buf, int len)
   //
   // Your code here.
   //
+
+  // lock the port ds
+  acquire(&netlock);
+
+  // extract UDP header and payload from the packet
+  struct eth *eth = (struct eth *) buf;
+  struct ip *ip = (struct ip *)(eth + 1);
+  struct udp *udp = (struct udp *)(ip + 1);
+  char *payload = (char *)(udp + 1);
+  int payload_len = ntohs(udp->ulen) - sizeof(struct udp);
+  int dport = ntohs(udp->dport);
+  if (dport >= NPORT) {
+    // invalid port, drop packet
+    kfree(buf);
+    release(&netlock);
+    return;
+  }
+
+  int sport = ntohs(udp->sport);
+  uint32 src_ip = ntohl(ip->ip_src);
+
+  release(&netlock);
+
+
+  // store the payload in queue for the port
+
+  struct port *dportstruct = &ports[dport];
+  acquire(&dportstruct->portlock);
+
+  // if not bound to a process, drop packet
+  if (dportstruct->pid == 0) {
+    printf("ip_rx: port %d not bound, dropping packet\n", dport);
+    kfree(buf);
+    release(&dportstruct->portlock);
+    return;
+  }
+
+
+  if(dportstruct->rq.size >= PKTQUEUE_SIZE){ 
+    // queue is full, drop packet
+    printf("ip_rx: port %d queue full, dropping packet\n", dport);
+    kfree(buf);
+    release(&dportstruct->portlock);
+    return;
+  }
+
+  // create a packet struct and store it in the queue
+  struct packet *pkt = (struct packet *)kalloc();
+
+  // print the packet received
+  printf("ip_rx: received packet for port %d, src_ip=%x, src_port=%d, payload_len=%d\n", dport, src_ip, sport, payload_len);
+  printf("ip_rx: packet payload: %s\n",payload);
+
+  memmove(pkt->payload, payload, payload_len);
+  pkt->len = payload_len;
+  pkt->src_ip = src_ip;
+  pkt->src_port = sport;
   
+  int tail = (dportstruct->rq.head + dportstruct->rq.size) % PKTQUEUE_SIZE;
+  dportstruct->rq.pkts[tail] = pkt;
+  dportstruct->rq.size++;
+
+  // wake up any sleeping process for this port
+  kfree(buf);
+  wakeup(dportstruct);
+  release(&dportstruct->portlock);
 }
 
 //
@@ -205,6 +412,7 @@ void
 arp_rx(char *inbuf)
 {
   static int seen_arp = 0;
+  printf("arp_rx: number of free pages before processing ARP packet: %ld\n", countfree());
 
   if(seen_arp){
     kfree(inbuf);
@@ -240,12 +448,15 @@ arp_rx(char *inbuf)
   e1000_transmit(buf, sizeof(*eth) + sizeof(*arp));
 
   kfree(inbuf);
+
+  printf("arp_rx: number of free pages after processing ARP packet: %ld\n", countfree());
 }
 
 void
 net_rx(char *buf, int len)
 {
   struct eth *eth = (struct eth *) buf;
+  printf("net_rx: received a packet of length %d, eth type 0x%x\n", len, ntohs(eth->type));
 
   if(len >= sizeof(struct eth) + sizeof(struct arp) &&
      ntohs(eth->type) == ETHTYPE_ARP){

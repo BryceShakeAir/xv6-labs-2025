@@ -98,6 +98,8 @@ elif sys.argv[1] == "rxburst":
     # a packet to 2000.
     #
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+
     i = 0
     while True:
         
@@ -135,6 +137,7 @@ elif sys.argv[1] == "ping":
     # nettest.py must be started before xv6's nettest.
     #
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     sock.bind(('127.0.0.1', SERVERPORT))
     print("ping: listening for UDP packets")
     while True:
@@ -142,6 +145,9 @@ elif sys.argv[1] == "ping":
         sock.sendto(buf, raddr)
 elif sys.argv[1] == "grade":
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    print("Server port : %d" % SERVERPORT)
+
     sock.bind(('127.0.0.1', SERVERPORT))
 
     # first, listen for a single UDP packet sent by xv6,

@@ -38,6 +38,8 @@ e1000_init(uint32 *xregs)
   regs[E1000_IMS] = 0; // redisable interrupts
   __sync_synchronize();
 
+  // Why is rs bit in cmd not set ?
+  
   // [E1000 14.5] Transmit initialization
   memset(tx_ring, 0, sizeof(tx_ring));
   for (i = 0; i < TX_RING_SIZE; i++) {
@@ -93,6 +95,7 @@ e1000_init(uint32 *xregs)
 int
 e1000_transmit(char *buf, int len)
 {
+  printf("Entered e1000 transmit\n");
   //
   // Your code here.
   //
@@ -105,20 +108,79 @@ e1000_transmit(char *buf, int len)
   // so that the caller knows to free buf.
   //
 
-  
+  // Does this need to be locked?
+
+  acquire(&e1000_lock);
+
+  printf("e1000_transmit: number of free pages before transmitting packet: %ld\n", countfree());
+
+  uint32 tail = regs[E1000_TDT];
+  if (!(tx_ring[tail].status & E1000_TXD_STAT_DD)) {
+    release(&e1000_lock);
+    return -1;
+  }
+  if (tx_ring[tail].addr != 0) {
+      kfree((void *)tx_ring[tail].addr);
+  }
+  printf("e1000_transit: number of free pages after freeing old buffer: %ld\n", countfree());
+  tx_ring[tail].status ^= (E1000_TXD_STAT_DD);
+  tx_ring[tail].addr = (uint64) buf;
+  tx_ring[tail].length = len;
+  tx_ring[tail].cmd = E1000_TXD_CMD_EOP | E1000_TXD_CMD_RS;
+  regs[E1000_TDT] = (tail + 1) % TX_RING_SIZE;
+  release(&e1000_lock);
+
+  printf("E1000 transmit successful\n");
+  printf("e1000_transmit: number of free pages after transmitting packet: %ld\n", countfree());
+
   return 0;
 }
 
 static void
 e1000_recv(void)
 {
+
+  printf("Entered e1000 recv\n");
+  printf("e1000_recv : number of free pages before processing packets: %ld\n", countfree());
   //
   // Your code here.
   //
   // Check for packets that have arrived from the e1000
   // Create and deliver a buf for each packet (using net_rx()).
   //
+  acquire(&e1000_lock);
+  uint32 newtail = (regs[E1000_RDT] + 1) % RX_RING_SIZE;
+  uint8 newTailStatus = rx_ring[newtail].status;
+  uint64 rx_list[RX_RING_SIZE];
+  int rx_count = 0;
+  int rx_len[RX_RING_SIZE];
+  while ( newTailStatus & E1000_RXD_STAT_DD) {
 
+    // store in a list (char *)rx_ring[newtail].addr, rx_ring[newtail].length
+    rx_list[rx_count] = rx_ring[newtail].addr;
+    rx_len[rx_count] = rx_ring[newtail].length;
+    rx_count++;
+
+    rx_ring[newtail].status = 0;
+    rx_ring[newtail].addr = (uint64)kalloc();
+
+    newtail = (newtail + 1) % RX_RING_SIZE;
+    newTailStatus = rx_ring[newtail].status;
+  }
+
+  regs[E1000_RDT] = (newtail - 1 + RX_RING_SIZE)%RX_RING_SIZE;
+  release(&e1000_lock);
+
+  printf("Received %d packets\n", rx_count);
+  for (int i = 0; i < rx_count; i++) {
+    printf("Processing packet %d\n", i+1);
+    net_rx((char *)rx_list[i], rx_len[i]);  
+  }
+
+
+  printf("e1000_recv : Number of free pages after processing packets: %ld\n", countfree());
+
+  printf("E1000 recv successful\n");
 }
 
 void

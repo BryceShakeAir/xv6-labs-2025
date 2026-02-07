@@ -61,6 +61,11 @@ initlock(struct spinlock *lk, char *name)
 void
 acquire(struct spinlock *lk)
 {
+
+  if (strncmp(lk->name, "e1000", 5) == 0) {
+    printf("acquiring lock %s\n", lk->name);
+  }
+
   push_off(); // disable interrupts to avoid deadlock.
   if(holding(lk))
     panic("acquire");
