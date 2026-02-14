@@ -165,7 +165,7 @@ sys_recv(void)
     return -1;
     
   acquire(&ports[dport].portlock);
-  printf("Acquired lock for port %d\n", dport);
+  // printf("Acquired lock for port %d\n", dport);
 
   while (ports[dport].rq.size == 0) {
     sleep(&ports[dport], &ports[dport].portlock);
@@ -182,7 +182,7 @@ sys_recv(void)
   ports[dport].rq.size--;
   
 
-  printf("Dequeued a packet for port %d, payload length %d\n", dport, pkt->len);
+  // printf("Dequeued a packet for port %d, payload length %d\n", dport, pkt->len);
   // copy packet data to user buffer
   int pkt_payload_len = MIN(pkt->len, maxlen);
   if(copyout(myproc()->pagetable, bufaddr, pkt->payload, pkt_payload_len) < 0){ 
@@ -210,14 +210,13 @@ sys_recv(void)
   }
 
 
-  printf("recv: copied packet payload to user buffer, src_ip=%x, src_port=%d\n", pkt->src_ip, pkt->src_port);
+  // printf("recv: copied packet payload to user buffer, src_ip=%x, src_port=%d\n", pkt->src_ip, pkt->src_port);
   kfree(pkt);  
   release(&ports[dport].portlock);
 
-  printf("Released lock for port %d\n", dport);
 
   // number of free pages
-  printf("recv: free pages after processing packet for port %d: %ld\n", dport, countfree());
+  // printf("recv: free pages after processing packet for port %d: %ld\n", dport, countfree());
 
   return pkt_payload_len;
 }
@@ -364,7 +363,7 @@ ip_rx(char *buf, int len)
 
   // if not bound to a process, drop packet
   if (dportstruct->pid == 0) {
-    printf("ip_rx: port %d not bound, dropping packet\n", dport);
+    // printf("ip_rx: port %d not bound, dropping packet\n", dport);
     kfree(buf);
     release(&dportstruct->portlock);
     return;
@@ -373,7 +372,7 @@ ip_rx(char *buf, int len)
 
   if(dportstruct->rq.size >= PKTQUEUE_SIZE){ 
     // queue is full, drop packet
-    printf("ip_rx: port %d queue full, dropping packet\n", dport);
+    // printf("ip_rx: port %d queue full, dropping packet\n", dport);
     kfree(buf);
     release(&dportstruct->portlock);
     return;
@@ -383,8 +382,8 @@ ip_rx(char *buf, int len)
   struct packet *pkt = (struct packet *)kalloc();
 
   // print the packet received
-  printf("ip_rx: received packet for port %d, src_ip=%x, src_port=%d, payload_len=%d\n", dport, src_ip, sport, payload_len);
-  printf("ip_rx: packet payload: %s\n",payload);
+  // printf("ip_rx: received packet for port %d, src_ip=%x, src_port=%d, payload_len=%d\n", dport, src_ip, sport, payload_len);
+  // printf("ip_rx: packet payload: %s\n",payload);
 
   memmove(pkt->payload, payload, payload_len);
   pkt->len = payload_len;
@@ -412,7 +411,7 @@ void
 arp_rx(char *inbuf)
 {
   static int seen_arp = 0;
-  printf("arp_rx: number of free pages before processing ARP packet: %ld\n", countfree());
+  // printf("arp_rx: number of free pages before processing ARP packet: %ld\n", countfree());
 
   if(seen_arp){
     kfree(inbuf);
@@ -449,14 +448,13 @@ arp_rx(char *inbuf)
 
   kfree(inbuf);
 
-  printf("arp_rx: number of free pages after processing ARP packet: %ld\n", countfree());
+  // printf("arp_rx: number of free pages after processing ARP packet: %ld\n", countfree());
 }
 
 void
 net_rx(char *buf, int len)
 {
   struct eth *eth = (struct eth *) buf;
-  printf("net_rx: received a packet of length %d, eth type 0x%x\n", len, ntohs(eth->type));
 
   if(len >= sizeof(struct eth) + sizeof(struct arp) &&
      ntohs(eth->type) == ETHTYPE_ARP){

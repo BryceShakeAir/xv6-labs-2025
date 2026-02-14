@@ -95,7 +95,7 @@ e1000_init(uint32 *xregs)
 int
 e1000_transmit(char *buf, int len)
 {
-  printf("Entered e1000 transmit\n");
+  // printf("Entered e1000 transmit\n");
   //
   // Your code here.
   //
@@ -112,7 +112,7 @@ e1000_transmit(char *buf, int len)
 
   acquire(&e1000_lock);
 
-  printf("e1000_transmit: number of free pages before transmitting packet: %ld\n", countfree());
+  // printf("e1000_transmit: number of free pages before transmitting packet: %ld\n", countfree());
 
   uint32 tail = regs[E1000_TDT];
   if (!(tx_ring[tail].status & E1000_TXD_STAT_DD)) {
@@ -122,7 +122,7 @@ e1000_transmit(char *buf, int len)
   if (tx_ring[tail].addr != 0) {
       kfree((void *)tx_ring[tail].addr);
   }
-  printf("e1000_transit: number of free pages after freeing old buffer: %ld\n", countfree());
+  // printf("e1000_transit: number of free pages after freeing old buffer: %ld\n", countfree());
   tx_ring[tail].status ^= (E1000_TXD_STAT_DD);
   tx_ring[tail].addr = (uint64) buf;
   tx_ring[tail].length = len;
@@ -130,8 +130,8 @@ e1000_transmit(char *buf, int len)
   regs[E1000_TDT] = (tail + 1) % TX_RING_SIZE;
   release(&e1000_lock);
 
-  printf("E1000 transmit successful\n");
-  printf("e1000_transmit: number of free pages after transmitting packet: %ld\n", countfree());
+  // printf("E1000 transmit successful\n");
+  // printf("e1000_transmit: number of free pages after transmitting packet: %ld\n", countfree());
 
   return 0;
 }
@@ -140,8 +140,8 @@ static void
 e1000_recv(void)
 {
 
-  printf("Entered e1000 recv\n");
-  printf("e1000_recv : number of free pages before processing packets: %ld\n", countfree());
+  // printf("Entered e1000 recv\n");
+  // printf("e1000_recv : number of free pages before processing packets: %ld\n", countfree());
   //
   // Your code here.
   //
@@ -171,16 +171,16 @@ e1000_recv(void)
   regs[E1000_RDT] = (newtail - 1 + RX_RING_SIZE)%RX_RING_SIZE;
   release(&e1000_lock);
 
-  printf("Received %d packets\n", rx_count);
+  // printf("Received %d packets\n", rx_count);
   for (int i = 0; i < rx_count; i++) {
-    printf("Processing packet %d\n", i+1);
+    // printf("Processing packet %d\n", i+1);
     net_rx((char *)rx_list[i], rx_len[i]);  
   }
 
 
-  printf("e1000_recv : Number of free pages after processing packets: %ld\n", countfree());
+  // printf("e1000_recv : Number of free pages after processing packets: %ld\n", countfree());
 
-  printf("E1000 recv successful\n");
+  // printf("E1000 recv successful\n");
 }
 
 void
