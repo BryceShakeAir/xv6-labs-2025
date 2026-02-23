@@ -121,32 +121,95 @@ release(struct spinlock *lk)
 }
 
 #ifdef LAB_LOCK
+
+static uint
+delay()
+{
+  static uint v;
+  for (int i = 0; i < 10000; i++) {
+    __atomic_fetch_add(&v, 1, __ATOMIC_RELAXED);
+  }
+  return __atomic_load_n(&v, __ATOMIC_RELAXED);
+}
+
+static void
+delay1()
+{
+  int z = 0;
+  for (int i = 0; i < 10; i++) {
+    z ++;
+  }
+}
+
+
+
 static void
 read_acquire_inner(struct rwspinlock *rwlk)
 {
   // Replace this with your implementation.
-  acquire(&rwlk->l);
+  while (1) {
+    acquire(&rwlk->writewait);
+    if (rwlk->writercount ==0) {
+      break;
+    }
+    release(&rwlk->writewait);
+    delay1();
+  }
+
+  release(&rwlk->writewait);
+  while (1) {
+    acquire(&rwlk->read);
+    if (rwlk->write == 0) {
+      break;
+    }
+    release(&rwlk->read);
+    delay1();
+  }
+
+  rwlk->readercount++;
+  release(&rwlk->read);
 }
 
 static void
 read_release_inner(struct rwspinlock *rwlk)
 {
   // Replace this with your implementation.
-  release(&rwlk->l);
+  acquire(&rwlk->read);
+  rwlk->readercount--;
+  release(&rwlk->read);
 }
 
 static void
 write_acquire_inner(struct rwspinlock *rwlk)
 {
   // Replace this with your implementation.
-  acquire(&rwlk->l);
+  acquire(&rwlk->writewait);
+  rwlk->writercount++;
+  release(&rwlk->writewait);
+
+  while (1) {
+    acquire(&rwlk->read);
+    if (rwlk->readercount == 0 && rwlk->write == 0) {
+      rwlk->write = 1;
+      break;
+    }
+    release(&rwlk->read);
+    delay1();
+  }
+
+  release(&rwlk->read);
 }
 
 static void
 write_release_inner(struct rwspinlock *rwlk)
 {
   // Replace this with your implementation.
-  release(&rwlk->l);
+  acquire(&rwlk->read);
+  rwlk->write = 0;
+  release(&rwlk->read);
+  acquire(&rwlk->writewait);
+  rwlk->writercount--;
+  release(&rwlk->writewait);
 }
 
 void
@@ -181,7 +244,11 @@ void
 initrwlock(struct rwspinlock *rwlk)
 {
   // Replace this with your implementation.
-  initlock(&rwlk->l, "rwlk");
+  initlock(&rwlk->writewait, "rwlk writewait");
+  initlock(&rwlk->read, "rwlk read");
+  rwlk->readercount = 0;
+  rwlk->writercount = 0;
+  rwlk->write = 0;
 }
 
 // Test rwspinlock implementation.
@@ -201,15 +268,6 @@ rwspinlock_test_step(uint step, const char *msg)
   }
 }
 
-static uint
-delay()
-{
-  static uint v;
-  for (int i = 0; i < 10000; i++) {
-    __atomic_fetch_add(&v, 1, __ATOMIC_RELAXED);
-  }
-  return __atomic_load_n(&v, __ATOMIC_RELAXED);
-}
 
 uint64
 sys_rwlktest()
@@ -436,7 +494,7 @@ push_off(void)
   // disable interrupts to prevent an involuntary context
   // switch while using mycpu().
   intr_off();
-
+  // printf("push_off : cpu %d proc name %s\n", cpuid(), myproc() ? myproc()->name : "none");
   if(mycpu()->noff == 0)
     mycpu()->intena = old;
   mycpu()->noff += 1;
@@ -446,6 +504,8 @@ void
 pop_off(void)
 {
   struct cpu *c = mycpu();
+
+  // printf("pop_off : cpu %d proc name %s\n", cpuid(), myproc() ? myproc()->name : "none");
   if(intr_get())
     panic("pop_off - interruptible");
   if(c->noff < 1)
