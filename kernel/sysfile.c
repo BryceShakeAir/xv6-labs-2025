@@ -266,13 +266,12 @@ create(char *path, short type, short major, short minor)
     iunlockput(dp);
     return 0;
   }
-
   ilock(ip);
   ip->major = major;
   ip->minor = minor;
   ip->nlink = 1;
   iupdate(ip);
-
+  // printf("allocated inum %d for %s\n", ip->inum, name);
   if(type == T_DIR){  // Create . and .. entries.
     // No ip->nlink++ for ".": avoid cyclic ref count.
     if(dirlink(ip, ".", ip->inum) < 0 || dirlink(ip, "..", dp->inum) < 0)
@@ -289,7 +288,7 @@ create(char *path, short type, short major, short minor)
   }
 
   iunlockput(dp);
-
+  // printf("created file %s with inum %d\n", name, ip->inum);
   return ip;
 
  fail:
@@ -305,14 +304,16 @@ uint64
 sys_open(void)
 {
   char path[MAXPATH];
-  int fd, omode;
+  int fd, omode, depth;
   struct file *f;
   struct inode *ip;
   int n;
 
   argint(1, &omode);
-  if((n = argstr(0, path, MAXPATH)) < 0)
+  if((n = argstr(0, path, MAXPATH)) < 0){
+    // printf("sys_open: argstr failed\n");
     return -1;
+  }
 
   begin_op();
 
@@ -325,12 +326,14 @@ sys_open(void)
   } else {
     if((ip = namei(path)) == 0){
       end_op();
+      // printf("sys_open: namei failed for path %s\n", path);
       return -1;
     }
     ilock(ip);
     if(ip->type == T_DIR && omode != O_RDONLY){
       iunlockput(ip);
       end_op();
+      // printf("sys_open: cannot open directory %s with mode %d\n", path, omode);
       return -1;
     }
   }
@@ -338,7 +341,52 @@ sys_open(void)
   if(ip->type == T_DEVICE && (ip->major < 0 || ip->major >= NDEV)){
     iunlockput(ip);
     end_op();
+    // printf("sys_open: bad device %d for path %s\n", ip->major, path);
     return -1;
+  }
+
+  if (ip->type == T_SYMLINK) {
+    // printf("sys_open: following symlink in path %s\n", path);
+    char target[MAXPATH];
+    if(readi(ip, 0, (uint64)target, 0, MAXPATH) < 0){
+      iunlockput(ip);
+      end_op();
+      return -1;
+    }
+    
+    if ( !(omode & O_NOFOLLOW)) {
+      iunlockput(ip);
+
+      depth = 0;
+
+      while (depth < MAXSYMLINKS) {
+        if((ip = namei(target)) == 0){
+          end_op();
+          printf("sys_open: namei failed for target %s\n", target);
+          return -1;
+        }
+        ilock(ip);
+        if (ip->type != T_SYMLINK) {
+          break;
+        }
+        if(readi(ip, 0, (uint64)target, 0, MAXPATH) < 0){
+          iunlockput(ip);
+          end_op();
+          return -1;
+        }
+        iunlockput(ip);
+        depth++;
+      }
+
+      // printf("sys_open: target of symlink is %s\n", target);
+
+      if (depth >= MAXSYMLINKS) {
+        end_op();
+        printf("sys_open: too many levels of symbolic links for path %s\n", path);
+        return -1;
+      }
+
+    }
   }
 
   if((f = filealloc()) == 0 || (fd = fdalloc(f)) < 0){
@@ -346,6 +394,7 @@ sys_open(void)
       fileclose(f);
     iunlockput(ip);
     end_op();
+    // printf("sys_open: failed to allocate file\n");
     return -1;
   }
 
@@ -366,7 +415,7 @@ sys_open(void)
 
   iunlock(ip);
   end_op();
-
+  // printf("sys_open: opened file %s with fd %d\n", path, fd);
   return fd;
 }
 
@@ -501,5 +550,33 @@ sys_pipe(void)
     fileclose(wf);
     return -1;
   }
+  return 0;
+}
+
+
+uint64 sys_symlink(void) {
+  // printf("sys_symlink called\n");
+  char target[MAXPATH], linkpath[MAXPATH];
+  struct inode *ip;
+  
+  if(argstr(0, target, MAXPATH) < 0 || argstr(1, linkpath, MAXPATH) < 0)
+    return -1;
+
+  begin_op();
+  ip = create(linkpath, T_SYMLINK, 0, 0);
+  if (ip == 0) {
+    end_op();
+    return -1;
+  }
+
+  if (writei(ip, 0, (uint64)target, 0, strlen(target)) != strlen(target)) {
+    iunlockput(ip);
+    end_op();
+    return -1;
+  }
+  // printf("symlink created: %s -> %s\n", linkpath, target);
+  iunlockput(ip);
+  end_op();
+  
   return 0;
 }

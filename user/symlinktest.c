@@ -76,30 +76,37 @@ testsymlink(void)
   fd1 = open("/testsymlink/a", O_CREATE | O_RDWR);
   if(fd1 < 0) fail("failed to open a");
 
+  printf("created file a\n");
+
   r = symlink("/testsymlink/a", "/testsymlink/b");
   if(r < 0)
     fail("symlink b -> a failed");
 
+  printf("symlink a -> b: %d\n", r);
+
   if(write(fd1, buf, sizeof(buf)) != 4)
     fail("failed to write to a");
 
+  printf("wrote to a\n");
   if (stat_slink("/testsymlink/b", &st) != 0)
     fail("failed to stat b");
   if(st.type != T_SYMLINK)
     fail("b isn't a symlink");
-
+  printf("stat b ok\n");
   fd2 = open("/testsymlink/b", O_RDWR);
   if(fd2 < 0)
     fail("failed to open b");
+  printf("opened b\n");
   read(fd2, &c, 1);
   if (c != 'a')
     fail("failed to read bytes from b");
-
+  printf("read from b ok\n");
   unlink("/testsymlink/a");
   if(open("/testsymlink/b", O_RDWR) >= 0)
     fail("Should not be able to open b after deleting a");
 
   r = symlink("/testsymlink/b", "/testsymlink/a");
+  printf("symlink b -> a: %d\n", r);
   if(r < 0)
     fail("symlink a -> b failed");
 
@@ -121,6 +128,7 @@ testsymlink(void)
   close(fd1);
   close(fd2);
   fd1 = fd2 = -1;
+  printf("test symlinks: cycle test ok\n");
 
   fd1 = open("/testsymlink/4", O_CREATE | O_RDWR);
   if(fd1<0) fail("Failed to create 4\n");
@@ -139,6 +147,7 @@ testsymlink(void)
   close(fd2);
   fd1 = fd2 = -1;
 
+  printf("test symlinks: chain test ok\n");
   //
   // check that many symlinks can co-exist.
   //
@@ -171,6 +180,8 @@ testsymlink(void)
     close(fd1);
     fd1 = -1;
   }
+
+  printf("test symlinks: many test ok\n");
 
   unlink("/testsymlink/a");
   if(symlink("/README", "/testsymlink/a") != 0)
